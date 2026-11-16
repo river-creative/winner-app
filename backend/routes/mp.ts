@@ -6,13 +6,30 @@ import path from 'path';
 import { DATA_DIR } from '../config.js';
 import { getMPInstance, updateMissingIdCards, type MPInstance } from '../services/mp-service.js';
 import { strictLimiter } from '../rate-limits.js';
+import { escapeLikePattern, sqlLiteral } from '../sql.js';
 
 export const mpRouter = express.Router();
+
+/**
+ * The events `$filter`: start dates inside [fromDate, toDate], and, given a search term, a title that
+ * contains it. The term is the user's text, so it is matched literally: its LIKE wildcards are escaped
+ * and the whole pattern is one `sqlLiteral`, never pasted between quotes.
+ */
+export function buildEventsFilter(fromDate: string, toDate: string, searchTerm?: string): string {
+  const dateWindow = `Event_Start_Date >= ${sqlLiteral(fromDate)} AND Event_Start_Date <= ${sqlLiteral(toDate)}`;
+  return searchTerm
+    ? `${dateWindow} AND Event_Title LIKE ${sqlLiteral(`%${escapeLikePattern(searchTerm)}%`)}`
+    : dateWindow;
+}
 
 // MinistryPlatform: Get events
 mpRouter.post('/mp/events', strictLimiter, async (req: Request, res: Response) => {
   try {
     const { searchTerm, daysPast, daysFuture } = req.body;
+
+    if (searchTerm !== undefined && typeof searchTerm !== 'string') {
+      return res.status(400).json({ error: 'searchTerm must be a string.' });
+    }
 
     const mp = getMPInstance();
     if (!mp) {
@@ -34,10 +51,8 @@ mpRouter.post('/mp/events', strictLimiter, async (req: Request, res: Response) =
     const pastDateStr = pastDate.toISOString().split('T')[0];
     const futureDateStr = futureDate.toISOString().split('T')[0];
 
-    if (searchTerm) {
-      filter = `Event_Start_Date >= '${pastDateStr}' AND Event_Start_Date <= '${futureDateStr}' AND Event_Title LIKE '%${searchTerm}%'`;
-    } else if (daysPast !== undefined || daysFuture !== undefined) {
-      filter = `Event_Start_Date >= '${pastDateStr}' AND Event_Start_Date <= '${futureDateStr}'`;
+    if (searchTerm || daysPast !== undefined || daysFuture !== undefined) {
+      filter = buildEventsFilter(pastDateStr, futureDateStr, searchTerm);
     }
 
     if (filter) {
@@ -213,7 +228,7 @@ mpRouter.post('/mp/family-members', strictLimiter, async (req: Request, res: Res
     // Step 1: Get the contact's Household_ID by their ID_Card
     const contactResult = await mp.getContacts({
       select: 'Contact_ID, Household_ID, ID_Card',
-      filter: `ID_Card = '${idCard}'`
+      filter: `ID_Card = ${sqlLiteral(idCard)}`
     });
 
     if ('error' in contactResult) {

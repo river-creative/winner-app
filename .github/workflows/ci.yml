@@ -1,0 +1,38 @@
+name: CI
+
+# Tests run on devtop, never on a workstation: `ci-local -j test --env TEST_FILTER=<filter>` runs this file there on
+# the current working tree (claude-config knowledge/ci-local.md). TEST_FILTER is vitest's positional file filter (one
+# or more path substrings, e.g. `backend/routes/mp.test.ts`); unset, as on GitHub, the whole suite runs. A filter that
+# matches no test file fails the run (vitest exits non-zero when no test files are found).
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      # The pnpm version comes from package.json's packageManager field.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22  # engines: node >=22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # Type-checks the backend the way `build:backend` compiles it for production.
+      - run: pnpm run build:backend
+
+      # The filter arrives through the environment and is word-split on purpose (several paths), never evaluated.
+      - run: pnpm exec vitest run ${TEST_FILTER}
